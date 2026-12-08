@@ -1,0 +1,11 @@
+# Courriels et flux produits : données personnelles ou sous licence
+*.eml
+*.atom
+
+# Environnement Python et fichiers du système
+.venv/
+__pycache__/
+.DS_Store
+
+# Identifiants locaux
+.env
