@@ -1,0 +1,32 @@
+# Exécution de la veille juridique par GitHub Actions.
+name: Veille
+
+on:
+  # Chaque jour à 11 h 17 UTC (6 h 17 à Montréal en hiver).
+  schedule:
+    - cron: "17 11 * * *"
+  # Exécution manuelle depuis l'onglet Actions, avec le choix de l'environnement.
+  workflow_dispatch:
+    inputs:
+      environnement:
+        description: "Environnement"
+        type: choice
+        options:
+          - prototype
+          - production
+        default: prototype
+
+jobs:
+  veille:
+    runs-on: ubuntu-latest
+    # L'exécution planifiée utilise le prototype tant que la production n'existe pas.
+    environment: ${{ inputs.environnement || 'prototype' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lire les nouvelles alertes
+        env:
+          IMAP_ADRESSE: ${{ secrets.IMAP_ADRESSE }}
+          IMAP_MOT_DE_PASSE: ${{ secrets.IMAP_MOT_DE_PASSE }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_CLE_SECRETE: ${{ secrets.SUPABASE_CLE_SECRETE }}
+        run: python3 veille.py
