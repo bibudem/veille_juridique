@@ -13,6 +13,7 @@ Variable facultative :
     IMAP_SERVEUR          serveur IMAP (imap.gmail.com par défaut)
 """
 
+import argparse
 import email
 import email.utils
 from datetime import datetime, timezone
@@ -180,19 +181,65 @@ def analyseur_generique(html):
     return nouveautes
 
 
+def analyseur_par_intertitres(html):
+    """Retourne une nouveauté par intertitre (h2 ou h4) qui est suivi d'un lien.
+
+    Le titre est le texte de l'intertitre. Le lien est le premier lien web
+    qui le suit, avant l'intertitre suivant. Un intertitre sans lien est écarté.
+    """
+    soupe = BeautifulSoup(html, "html.parser")
+    nouveautes = []
+    for intertitre in soupe.find_all(["h2", "h4"]):
+        titre = intertitre.get_text(" ", strip=True)
+        for element in intertitre.find_all_next(["a", "h2", "h4"]):
+            if element.name in ("h2", "h4"):
+                break
+            lien = element.get("href", "")
+            if lien.startswith("http"):
+                nouveautes.append({"titre": titre, "lien": lien})
+                break
+    return nouveautes
+
+
 # Analyseur à utiliser selon l'adresse de l'expéditeur.
 # Chaque base de données s'ajoute ici avec son propre analyseur.
 ANALYSEURS = {
     "hugo.bernier@umontreal.ca": ("Test", analyseur_generique),
 }
 
+# Analyseurs disponibles par nom, pour tester un fichier .eml avec --analyseur.
+ANALYSEURS_PAR_NOM = {
+    "generique": analyseur_generique,
+    "intertitres": analyseur_par_intertitres,
+}
 
-def extraire_nouveautes(uid, message):
-    """Retourne les nouveautés d'un courriel, ou None si aucun analyseur ne convient."""
-    _, expediteur = email.utils.parseaddr(message["From"])
-    if expediteur.lower() not in ANALYSEURS:
-        return None
-    base_de_donnees, analyseur = ANALYSEURS[expediteur.lower()]
+
+def defaire_safelinks(lien):
+    """Retourne le vrai lien caché dans un lien Safe Links de Microsoft.
+
+    Une boîte Microsoft 365 peut remplacer chaque lien par un lien de
+    vérification qui contient le vrai lien dans le paramètre « url ».
+    Un autre lien est retourné tel quel.
+    """
+    parties = urllib.parse.urlsplit(lien)
+    if parties.hostname and parties.hostname.endswith("safelinks.protection.outlook.com"):
+        return urllib.parse.parse_qs(parties.query).get("url", [lien])[0]
+    return lien
+
+
+def extraire_nouveautes(uid, message, impose=None):
+    """Retourne les nouveautés d'un courriel, ou None si aucun analyseur ne convient.
+
+    impose : couple (base de données, analyseur) à utiliser au lieu de celui
+    de l'expéditeur, ou None.
+    """
+    if impose:
+        base_de_donnees, analyseur = impose
+    else:
+        _, expediteur = email.utils.parseaddr(message["From"])
+        if expediteur.lower() not in ANALYSEURS:
+            return None
+        base_de_donnees, analyseur = ANALYSEURS[expediteur.lower()]
 
     html = extraire_html(message)
     if html is None:
@@ -203,6 +250,7 @@ def extraire_nouveautes(uid, message):
     # seule sa première occurrence est conservée.
     nouveautes = {}
     for nouveaute in analyseur(html):
+        nouveaute["lien"] = defaire_safelinks(nouveaute["lien"])
         nouveautes.setdefault(nouveaute["lien"], nouveaute)
 
     return [
@@ -227,7 +275,39 @@ def enregistrer_nouveautes(configuration, nouveautes):
         )
 
 
+def tester_fichier(chemin, nom_analyseur=None):
+    """Affiche les nouveautés extraites d'un fichier .eml local.
+
+    Ce mode n'utilise ni Gmail ni Supabase. Il sert à écrire un analyseur
+    sur le Mac. Son affichage ne paraît dans aucun journal public.
+    """
+    with open(chemin, "rb") as fichier:
+        message = email.message_from_binary_file(fichier)
+    impose = None
+    if nom_analyseur:
+        impose = ("Test", ANALYSEURS_PAR_NOM[nom_analyseur])
+    nouveautes = extraire_nouveautes(0, message, impose)
+    if nouveautes is None:
+        print(f"Aucun analyseur pour l'expéditeur : {message['From']}")
+        return
+    print(f"{len(nouveautes)} nouveautés :")
+    for nouveaute in nouveautes:
+        print(f"- {nouveaute['titre']}")
+        print(f"  {nouveaute['lien']}")
+
+
 def main():
+    parametres = argparse.ArgumentParser(description="Veille juridique")
+    parametres.add_argument("--eml", help="Fichier .eml local à analyser, sans Gmail ni Supabase")
+    parametres.add_argument(
+        "--analyseur", choices=ANALYSEURS_PAR_NOM,
+        help="Analyseur à utiliser avec --eml, au lieu de celui de l'expéditeur",
+    )
+    arguments = parametres.parse_args()
+    if arguments.eml:
+        tester_fichier(arguments.eml, arguments.analyseur)
+        return
+
     configuration = lire_configuration()
     etat = lire_etat(configuration)
     uidvalidity, dernier_uid, courriels = lire_nouvelles_alertes(configuration, etat)
