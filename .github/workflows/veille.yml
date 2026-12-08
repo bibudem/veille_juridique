@@ -23,10 +23,15 @@ jobs:
     environment: ${{ inputs.environnement || 'prototype' }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Installer les dépendances
+        run: pip install -r requirements.txt
       - name: Lire les nouvelles alertes
         env:
           IMAP_ADRESSE: ${{ secrets.IMAP_ADRESSE }}
           IMAP_MOT_DE_PASSE: ${{ secrets.IMAP_MOT_DE_PASSE }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_CLE_SECRETE: ${{ secrets.SUPABASE_CLE_SECRETE }}
-        run: python3 veille.py
+        run: python veille.py

@@ -14,6 +14,7 @@ Variable facultative :
 """
 
 import email
+import email.utils
 from datetime import datetime, timezone
 import imaplib
 import json
@@ -22,6 +23,8 @@ import ssl
 import sys
 import urllib.parse
 import urllib.request
+
+from bs4 import BeautifulSoup
 
 SERVEUR_PAR_DEFAUT = "imap.gmail.com"
 VARIABLES_OBLIGATOIRES = (
@@ -139,21 +142,107 @@ def lire_nouvelles_alertes(configuration, etat):
     return uidvalidity, dernier_uid, courriels
 
 
+def extraire_html(message):
+    """Retourne la partie HTML d'un courriel, décodée en texte, ou None."""
+    partie = message.get_body(preferencelist=("html",)) if hasattr(message, "get_body") else None
+    if partie is None:
+        for sous_partie in message.walk():
+            if sous_partie.get_content_type() == "text/html":
+                partie = sous_partie
+                break
+    if partie is None:
+        return None
+    contenu = partie.get_payload(decode=True)
+    jeu = partie.get_content_charset() or "utf-8"
+    return contenu.decode(jeu, errors="replace")
+
+
+# Mots qui signalent un lien de service, et non une nouveauté.
+MOTS_DE_SERVICE = ("unsubscribe", "désabonn", "desabonn", "preferences", "préférences")
+
+
+def analyseur_generique(html):
+    """Retourne chaque lien du courriel comme une nouveauté (titre, lien).
+
+    Cet analyseur sert à tester la chaîne. Chaque base de données aura
+    son propre analyseur, écrit à partir d'une alerte réelle.
+    """
+    soupe = BeautifulSoup(html, "html.parser")
+    nouveautes = []
+    for balise in soupe.find_all("a", href=True):
+        titre = balise.get_text(" ", strip=True)
+        lien = balise["href"]
+        if not titre or not lien.startswith("http"):
+            continue
+        if any(mot in (titre + lien).lower() for mot in MOTS_DE_SERVICE):
+            continue
+        nouveautes.append({"titre": titre, "lien": lien})
+    return nouveautes
+
+
+# Analyseur à utiliser selon l'adresse de l'expéditeur.
+# Chaque base de données s'ajoute ici avec son propre analyseur.
+ANALYSEURS = {
+    "hugo.bernier@umontreal.ca": ("Test", analyseur_generique),
+}
+
+
+def extraire_nouveautes(uid, message):
+    """Retourne les nouveautés d'un courriel, ou None si aucun analyseur ne convient."""
+    _, expediteur = email.utils.parseaddr(message["From"])
+    if expediteur.lower() not in ANALYSEURS:
+        return None
+    base_de_donnees, analyseur = ANALYSEURS[expediteur.lower()]
+
+    html = extraire_html(message)
+    if html is None:
+        return []
+    date_courriel = email.utils.parsedate_to_datetime(message["Date"]).isoformat()
+
+    return [
+        {
+            "base_de_donnees": base_de_donnees,
+            "titre": nouveaute["titre"],
+            "lien": nouveaute["lien"],
+            "date_courriel": date_courriel,
+            "uid_courriel": uid,
+        }
+        for nouveaute in analyseur(html)
+    ]
+
+
+def enregistrer_nouveautes(configuration, nouveautes):
+    """Ajoute les nouveautés dans Supabase. Un lien déjà connu est ignoré."""
+    if nouveautes:
+        requete_supabase(
+            configuration, "POST", "nouveautes?on_conflict=lien",
+            donnees=nouveautes,
+            preferences="resolution=ignore-duplicates",
+        )
+
+
 def main():
     configuration = lire_configuration()
     etat = lire_etat(configuration)
     uidvalidity, dernier_uid, courriels = lire_nouvelles_alertes(configuration, etat)
 
-    # Les journaux peuvent être publics : seuls l'UID et l'expéditeur sont affichés,
-    # jamais l'objet ni le contenu d'une alerte.
+    # Les journaux peuvent être publics : seuls l'UID, l'expéditeur et des nombres
+    # sont affichés, jamais l'objet, le contenu ni les nouveautés d'une alerte.
     print(f"UIDVALIDITY : {uidvalidity}")
     print(f"Lecture à partir de l'UID : {dernier_uid + 1}")
     print(f"Nouveaux courriels : {len(courriels)}")
-    for uid, message in courriels:
-        print(f"  UID {uid} : {message['From']}")
 
-    if courriels:
-        dernier_uid = max(uid for uid, _ in courriels)
+    for uid, message in sorted(courriels, key=lambda courriel: courriel[0]):
+        nouveautes = extraire_nouveautes(uid, message)
+        if nouveautes is None:
+            # L'état s'arrête avant ce courriel : il sera relu quand
+            # son analyseur existera.
+            print(f"  UID {uid} : {message['From']} : aucun analyseur, lecture arrêtée")
+            break
+        enregistrer_nouveautes(configuration, nouveautes)
+        print(f"  UID {uid} : {message['From']} : {len(nouveautes)} nouveautés")
+        dernier_uid = uid
+
     enregistrer_etat(configuration, uidvalidity, dernier_uid)
     print(f"État enregistré : dernier UID traité = {dernier_uid}")
 
