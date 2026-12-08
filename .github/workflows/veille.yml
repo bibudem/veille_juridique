@@ -2,9 +2,9 @@
 name: Veille
 
 on:
-  # Chaque jour à 11 h 17 UTC (6 h 17 à Montréal en hiver).
+  # Toutes les heures, à la minute 17.
   schedule:
-    - cron: "17 11 * * *"
+    - cron: "17 * * * *"
   # Exécution manuelle depuis l'onglet Actions, avec le choix de l'environnement.
   workflow_dispatch:
     inputs:

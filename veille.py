@@ -15,6 +15,7 @@ Variable facultative :
 
 import argparse
 import email
+import email.header
 import email.utils
 from datetime import datetime, timezone
 import imaplib
@@ -228,18 +229,23 @@ def defaire_safelinks(lien):
 
 
 def extraire_nouveautes(uid, message, impose=None):
-    """Retourne les nouveautés d'un courriel, ou None si aucun analyseur ne convient.
+    """Retourne les nouveautés d'un courriel.
 
     impose : couple (base de données, analyseur) à utiliser au lieu de celui
     de l'expéditeur, ou None.
+
+    Un expéditeur absent de ANALYSEURS passe par l'analyseur générique,
+    et son nom tient lieu de base de données. Ce choix vaut pour le prototype.
     """
     if impose:
         base_de_donnees, analyseur = impose
     else:
-        _, expediteur = email.utils.parseaddr(message["From"])
-        if expediteur.lower() not in ANALYSEURS:
-            return None
-        base_de_donnees, analyseur = ANALYSEURS[expediteur.lower()]
+        nom, expediteur = email.utils.parseaddr(message["From"])
+        if expediteur.lower() in ANALYSEURS:
+            base_de_donnees, analyseur = ANALYSEURS[expediteur.lower()]
+        else:
+            nom = str(email.header.make_header(email.header.decode_header(nom)))
+            base_de_donnees, analyseur = (nom or expediteur), analyseur_generique
 
     html = extraire_html(message)
     if html is None:
@@ -287,9 +293,6 @@ def tester_fichier(chemin, nom_analyseur=None):
     if nom_analyseur:
         impose = ("Test", ANALYSEURS_PAR_NOM[nom_analyseur])
     nouveautes = extraire_nouveautes(0, message, impose)
-    if nouveautes is None:
-        print(f"Aucun analyseur pour l'expéditeur : {message['From']}")
-        return
     print(f"{len(nouveautes)} nouveautés :")
     for nouveaute in nouveautes:
         print(f"- {nouveaute['titre']}")
@@ -320,11 +323,6 @@ def main():
 
     for uid, message in sorted(courriels, key=lambda courriel: courriel[0]):
         nouveautes = extraire_nouveautes(uid, message)
-        if nouveautes is None:
-            # L'état s'arrête avant ce courriel : il sera relu quand
-            # son analyseur existera.
-            print(f"  UID {uid} : {message['From']} : aucun analyseur, lecture arrêtée")
-            break
         enregistrer_nouveautes(configuration, nouveautes)
         print(f"  UID {uid} : {message['From']} : {len(nouveautes)} nouveautés")
         dernier_uid = uid
