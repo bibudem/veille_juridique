@@ -22,7 +22,7 @@ jobs:
     # L'exécution planifiée utilise le prototype tant que la production n'existe pas.
     environment: ${{ inputs.environnement || 'prototype' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Lire les nouvelles alertes
         env:
           IMAP_ADRESSE: ${{ secrets.IMAP_ADRESSE }}
