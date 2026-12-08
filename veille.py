@@ -199,6 +199,12 @@ def extraire_nouveautes(uid, message):
         return []
     date_courriel = email.utils.parsedate_to_datetime(message["Date"]).isoformat()
 
+    # Un même lien peut apparaître plusieurs fois dans un courriel :
+    # seule sa première occurrence est conservée.
+    nouveautes = {}
+    for nouveaute in analyseur(html):
+        nouveautes.setdefault(nouveaute["lien"], nouveaute)
+
     return [
         {
             "base_de_donnees": base_de_donnees,
@@ -207,7 +213,7 @@ def extraire_nouveautes(uid, message):
             "date_courriel": date_courriel,
             "uid_courriel": uid,
         }
-        for nouveaute in analyseur(html)
+        for nouveaute in nouveautes.values()
     ]
 
 
