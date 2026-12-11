@@ -17,6 +17,10 @@ type Nouveaute = {
   titre: string;
   lien: string;
   date_courriel: string;
+  // Métadonnées de l'alerte : section, genre, domaine, auteur, date.
+  contexte: string | null;
+  // Mots clés de l'utilisateur trouvés dans le titre.
+  mots_retenus?: string[];
 };
 
 // Lit une table par l'API REST de Supabase.
@@ -39,6 +43,22 @@ function echapper(texte: string): string {
     .replaceAll('"', "&quot;");
 }
 
+// Met en minuscules et retire les accents, pour comparer « Privée » et « privee ».
+function normaliser(texte: string): string {
+  return texte.toLocaleLowerCase("fr").normalize("NFD").replace(/\p{Diacritic}/gu, "");
+}
+
+// Texte du volet de lecture : la source, les mots clés retenus et le lien,
+// sans résumé ni extrait.
+function contenu(nouveaute: Nouveaute): string {
+  const mots = nouveaute.mots_retenus?.length
+    ? `<p>Mots clés : ${echapper(nouveaute.mots_retenus.join(", "))}</p>`
+    : "";
+  const contexte = nouveaute.contexte ? `<p>${echapper(nouveaute.contexte)}</p>` : "";
+  return contexte + `<p>Source : ${echapper(nouveaute.base_de_donnees)}</p>` + mots +
+    `<p><a href="${echapper(nouveaute.lien)}">Consulter</a></p>`;
+}
+
 function produireAtom(utilisateur: Utilisateur, nouveautes: Nouveaute[], adresse: string): string {
   const misAJour = nouveautes[0]?.date_courriel ?? new Date().toISOString();
   const entrees = nouveautes.map((nouveaute) => `
@@ -48,6 +68,7 @@ function produireAtom(utilisateur: Utilisateur, nouveautes: Nouveaute[], adresse
     <id>${echapper(nouveaute.lien)}</id>
     <updated>${nouveaute.date_courriel}</updated>
     <category term="${echapper(nouveaute.base_de_donnees)}"/>
+    <content type="html">${echapper(contenu(nouveaute))}</content>
   </entry>`).join("");
 
   return `<?xml version="1.0" encoding="utf-8"?>
@@ -77,7 +98,7 @@ Deno.serve(async (requete: Request) => {
   const depuis = new Date(Date.now() - JOURS * 24 * 60 * 60 * 1000).toISOString();
   const nouveautes = await lire<Nouveaute>(
     `nouveautes?recue_le=gte.${encodeURIComponent(depuis)}` +
-      "&select=base_de_donnees,titre,lien,date_courriel&order=date_courriel.desc",
+      "&select=base_de_donnees,titre,lien,date_courriel,contexte&order=date_courriel.desc",
   );
 
   let retenues = nouveautes;
@@ -85,11 +106,16 @@ Deno.serve(async (requete: Request) => {
     const motsCles = await lire<{ mot_cle: string }>(
       `mots_cles?utilisateur_id=eq.${utilisateur.id}&select=mot_cle`,
     );
-    const mots = motsCles.map((ligne) => ligne.mot_cle.toLocaleLowerCase("fr"));
-    retenues = nouveautes.filter((nouveaute) => {
-      const titre = nouveaute.titre.toLocaleLowerCase("fr");
-      return mots.some((mot) => titre.includes(mot));
-    });
+    retenues = [];
+    for (const nouveaute of nouveautes) {
+      const titre = normaliser(nouveaute.titre);
+      const trouves = motsCles
+        .map((ligne) => ligne.mot_cle)
+        .filter((mot) => titre.includes(normaliser(mot)));
+      if (trouves.length) {
+        retenues.push({ ...nouveaute, mots_retenus: trouves });
+      }
+    }
   }
 
   return new Response(produireAtom(utilisateur, retenues, requete.url), {

@@ -17,7 +17,9 @@ create table nouveautes (
     lien             text not null unique,
     date_courriel    timestamptz not null,
     uid_courriel     bigint not null,
-    recue_le         timestamptz not null default now()
+    recue_le         timestamptz not null default now(),
+    -- Métadonnées factuelles de l'alerte : section, genre, domaine, auteur, date.
+    contexte         text
 );
 
 -- Un utilisateur par flux. Le jeton secret fait partie de l'URL du flux.

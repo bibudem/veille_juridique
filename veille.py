@@ -14,6 +14,7 @@ Variable facultative :
 """
 
 import argparse
+import base64
 import email
 import email.header
 import email.utils
@@ -202,17 +203,116 @@ def analyseur_par_intertitres(html):
     return nouveautes
 
 
+def analyseur_cour_supreme(html):
+    """Analyseur des alertes de la Cour suprême du Canada (liste Lexum).
+
+    Chaque nouveauté est un élément de liste : un lien, puis « - date ».
+    Le contexte est la section (h1) et, s'il existe, le sous-intertitre.
+    Seule la version française est conservée : les liens « /en/ » sont écartés.
+    """
+    soupe = BeautifulSoup(html, "html.parser")
+    nouveautes = []
+    section = sous_section = ""
+    for element in soupe.find_all(["h1", "h2", "h3", "h4", "li"]):
+        texte = element.get_text(" ", strip=True)
+        if element.name == "h1":
+            section, sous_section = texte, ""
+        elif element.name in ("h2", "h3", "h4"):
+            sous_section = texte
+        else:
+            balise = element.find("a", href=True)
+            if not balise or "/en/" in balise["href"]:
+                continue
+            date = texte.rsplit(" - ", 1)[-1] if " - " in texte else ""
+            contexte = " · ".join(x for x in (section, sous_section, date) if x)
+            nouveautes.append({
+                "titre": balise.get_text(" ", strip=True),
+                "lien": balise["href"],
+                "contexte": contexte,
+            })
+    return nouveautes
+
+
+def defaire_lien_lextenso(lien):
+    """Retourne le vrai lien caché dans un lien de suivi de Lextenso.
+
+    Le dernier segment de l'adresse contient le vrai lien encodé en base64.
+    """
+    if "newsletter.lextenso.fr/lnk/" not in lien:
+        return lien
+    segment = lien.rstrip("/").rsplit("/", 1)[-1]
+    try:
+        return base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)).decode()
+    except ValueError:
+        return lien
+
+
+def analyseur_actu_juridique(html):
+    """Analyseur de l'infolettre quotidienne d'Actu-Juridique (Lextenso).
+
+    Chaque article a : un genre et des domaines (étiquettes au-dessus),
+    un titre (h2 de classe « subtitle ») et un auteur (texte qui suit).
+    """
+    soupe = BeautifulSoup(html, "html.parser")
+    nouveautes = []
+    etiquettes = []
+    courante = None
+    for element in soupe.find_all(["a", "h2", "td"]):
+        classes = element.get("class") or []
+        if element.name == "a" and "button" in classes:
+            if courante:
+                courante = None
+            etiquettes.append(element.get_text(" ", strip=True))
+        elif element.name == "h2" and "subtitle" in classes:
+            balise = element.find("a", href=True)
+            if not balise:
+                continue
+            courante = {
+                "titre": balise.get_text(" ", strip=True),
+                "lien": defaire_lien_lextenso(balise["href"]),
+                "contexte": " · ".join(etiquettes),
+            }
+            nouveautes.append(courante)
+            etiquettes = []
+        elif element.name == "td" and courante and not element.find(True):
+            auteur = element.get_text(" ", strip=True)
+            if auteur and courante["contexte"].find(auteur) < 0:
+                courante["contexte"] = " · ".join(
+                    x for x in (courante["contexte"], auteur) if x
+                )
+                courante = None
+    return nouveautes
+
+
 # Analyseur à utiliser selon l'adresse de l'expéditeur.
 # Chaque base de données s'ajoute ici avec son propre analyseur.
 ANALYSEURS = {
     "hugo.bernier@umontreal.ca": ("Test", analyseur_generique),
+    "scc-csc@lists.lexum.org": ("Cour suprême du Canada", analyseur_cour_supreme),
+    "newsletter@actu-juridique.fr": ("Actu-Juridique", analyseur_actu_juridique),
 }
 
 # Analyseurs disponibles par nom, pour tester un fichier .eml avec --analyseur.
 ANALYSEURS_PAR_NOM = {
     "generique": analyseur_generique,
     "intertitres": analyseur_par_intertitres,
+    "cour_supreme": analyseur_cour_supreme,
+    "actu_juridique": analyseur_actu_juridique,
 }
+
+# Paramètres de suivi retirés des liens : ils peuvent identifier l'abonné.
+PARAMETRES_DE_SUIVI = ("utm_", "mc_cid", "mc_eid", "_hsenc", "_hsmi", "mkt_tok")
+
+
+def retirer_suivi(lien):
+    """Retourne le lien sans ses paramètres de suivi connus."""
+    parties = urllib.parse.urlsplit(lien)
+    gardes = [
+        (nom, valeur)
+        for nom, valeur in urllib.parse.parse_qsl(parties.query, keep_blank_values=True)
+        if not nom.startswith(PARAMETRES_DE_SUIVI)
+    ]
+    return urllib.parse.urlunsplit(parties._replace(query=urllib.parse.urlencode(gardes)))
 
 
 def defaire_safelinks(lien):
@@ -256,7 +356,7 @@ def extraire_nouveautes(uid, message, impose=None):
     # seule sa première occurrence est conservée.
     nouveautes = {}
     for nouveaute in analyseur(html):
-        nouveaute["lien"] = defaire_safelinks(nouveaute["lien"])
+        nouveaute["lien"] = retirer_suivi(defaire_safelinks(nouveaute["lien"]))
         nouveautes.setdefault(nouveaute["lien"], nouveaute)
 
     return [
@@ -266,6 +366,7 @@ def extraire_nouveautes(uid, message, impose=None):
             "lien": nouveaute["lien"],
             "date_courriel": date_courriel,
             "uid_courriel": uid,
+            "contexte": nouveaute.get("contexte"),
         }
         for nouveaute in nouveautes.values()
     ]
@@ -296,6 +397,8 @@ def tester_fichier(chemin, nom_analyseur=None):
     print(f"{len(nouveautes)} nouveautés :")
     for nouveaute in nouveautes:
         print(f"- {nouveaute['titre']}")
+        if nouveaute["contexte"]:
+            print(f"  {nouveaute['contexte']}")
         print(f"  {nouveaute['lien']}")
 
 
