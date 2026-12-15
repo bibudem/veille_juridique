@@ -277,9 +277,7 @@ def analyseur_actu_juridique(html):
         elif element.name == "td" and courante and not element.find(True):
             auteur = element.get_text(" ", strip=True)
             if auteur and courante["contexte"].find(auteur) < 0:
-                courante["contexte"] = " · ".join(
-                    x for x in (courante["contexte"], auteur) if x
-                )
+                courante["auteur"] = auteur
                 courante = None
     return nouveautes
 
@@ -367,6 +365,7 @@ def extraire_nouveautes(uid, message, impose=None):
             "date_courriel": date_courriel,
             "uid_courriel": uid,
             "contexte": nouveaute.get("contexte"),
+            "auteur": nouveaute.get("auteur"),
         }
         for nouveaute in nouveautes.values()
     ]
@@ -399,6 +398,8 @@ def tester_fichier(chemin, nom_analyseur=None):
         print(f"- {nouveaute['titre']}")
         if nouveaute["contexte"]:
             print(f"  {nouveaute['contexte']}")
+        if nouveaute["auteur"]:
+            print(f"  Auteur : {nouveaute['auteur']}")
         print(f"  {nouveaute['lien']}")
 
 
