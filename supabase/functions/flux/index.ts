@@ -19,6 +19,8 @@ type Nouveaute = {
   date_courriel: string;
   // Métadonnées de l'alerte : section, genre, domaine, auteur, date.
   contexte: string | null;
+  // Auteur de l'alerte, quand le courriel le donne.
+  auteur: string | null;
   // Mots clés de l'utilisateur trouvés dans le titre.
   mots_retenus?: string[];
 };
@@ -48,15 +50,20 @@ function normaliser(texte: string): string {
   return texte.toLocaleLowerCase("fr").normalize("NFD").replace(/\p{Diacritic}/gu, "");
 }
 
-// Texte du volet de lecture : la source, les mots clés retenus et le lien,
-// sans résumé ni extrait.
+// Retire du contexte les dates, que le lecteur de flux affiche déjà.
+function sansDate(contexte: string): string {
+  return contexte.split(" · ").filter((partie) => !/^\d{4}-\d{2}-\d{2}$/.test(partie)).join(" · ");
+}
+
+// Texte du volet de lecture : le contexte, les mots clés retenus et le lien,
+// sans résumé ni extrait. L'auteur de l'entrée est celui de l'alerte, sinon la source.
 function contenu(nouveaute: Nouveaute): string {
   const mots = nouveaute.mots_retenus?.length
     ? `<p>Mots clés : ${echapper(nouveaute.mots_retenus.join(", "))}</p>`
     : "";
-  const contexte = nouveaute.contexte ? `<p>${echapper(nouveaute.contexte)}</p>` : "";
-  return contexte + `<p>Source : ${echapper(nouveaute.base_de_donnees)}</p>` + mots +
-    `<p><a href="${echapper(nouveaute.lien)}">Consulter</a></p>`;
+  const texte = nouveaute.contexte ? sansDate(nouveaute.contexte) : "";
+  const contexte = texte ? `<p>${echapper(texte)}</p>` : "";
+  return contexte + mots + `<p><a href="${echapper(nouveaute.lien)}">Consulter</a></p>`;
 }
 
 function produireAtom(utilisateur: Utilisateur, nouveautes: Nouveaute[], adresse: string): string {
@@ -67,6 +74,7 @@ function produireAtom(utilisateur: Utilisateur, nouveautes: Nouveaute[], adresse
     <link href="${echapper(nouveaute.lien)}"/>
     <id>${echapper(nouveaute.lien)}</id>
     <updated>${nouveaute.date_courriel}</updated>
+    <author><name>${echapper(nouveaute.auteur ?? nouveaute.base_de_donnees)}</name></author>
     <category term="${echapper(nouveaute.base_de_donnees)}"/>
     <content type="html">${echapper(contenu(nouveaute))}</content>
   </entry>`).join("");
@@ -98,7 +106,7 @@ Deno.serve(async (requete: Request) => {
   const depuis = new Date(Date.now() - JOURS * 24 * 60 * 60 * 1000).toISOString();
   const nouveautes = await lire<Nouveaute>(
     `nouveautes?recue_le=gte.${encodeURIComponent(depuis)}` +
-      "&select=base_de_donnees,titre,lien,date_courriel,contexte&order=date_courriel.desc",
+      "&select=base_de_donnees,titre,lien,date_courriel,contexte,auteur&order=date_courriel.desc",
   );
 
   let retenues = nouveautes;

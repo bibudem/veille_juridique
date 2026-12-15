@@ -9,3 +9,6 @@ __pycache__/
 
 # Identifiants locaux
 .env
+
+# Fichiers temporaires de la CLI de Supabase
+supabase/.temp/
