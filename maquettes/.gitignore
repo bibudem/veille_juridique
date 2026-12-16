@@ -1,0 +1,4 @@
+# Fichiers produits par les scripts des maquettes : ils restent hors de Git.
+*.png
+*.html
+*.svg
